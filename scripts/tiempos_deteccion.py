@@ -62,7 +62,7 @@ def cloudwatch_disparos(inicio, fin):
     try:
         out = subprocess.run(
             ["aws", "cloudwatch", "describe-alarm-history", "--region", "us-east-1",
-             "--alarm-name-prefix", "AndysMotors-EFT-", "--history-item-type", "StateUpdate",
+             "--history-item-type", "StateUpdate",
              "--start-date", inicio.isoformat(), "--end-date", (fin + timedelta(minutes=10)).isoformat(),
              "--max-items", "500", "--output", "json"],
             capture_output=True, text=True, check=True).stdout
@@ -71,7 +71,7 @@ def cloudwatch_disparos(inicio, fin):
         return {}
     res = {}
     for item in json.loads(out).get("AlarmHistoryItems", []):
-        if "to ALARM" in item["HistorySummary"]:
+        if item["AlarmName"].startswith("AndysMotors-EFT-") and "to ALARM" in item["HistorySummary"]:
             res.setdefault(item["AlarmName"], []).append(utc(item["Timestamp"]))
     return res
 
@@ -115,7 +115,7 @@ def main():
             f"| {fmt(c[1] - t0) if c else '-'} |")
     lineas.append("")
     lineas.append("Referencia post-mortem: MTTD = **3 h 08 min** (deteccion por reclamo de la sucursal Maipu, 0 alertas).")
-    lineas.append("Nota: la simulacion corre a velocidad x6; los MTTD medidos son en tiempo real (reloj de pared).")
+    lineas.append("Nota: la simulacion corre con el reloj acelerado; los MTTD medidos son en tiempo real (reloj de pared).")
     texto = "\n".join(lineas)
     print(texto)
     with open("tiempos_deteccion.md", "w", encoding="utf-8") as f:
