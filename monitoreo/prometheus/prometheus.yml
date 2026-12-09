@@ -1,0 +1,104 @@
+# =============================================================================
+# prometheus.yml - Andys Motors (EFT ADY1103, incidente INC-2026-1114)
+# -----------------------------------------------------------------------------
+# Que hace este archivo:
+#   1. Define CADA CUANTO se recolectan metricas (global).
+#   2. Carga las reglas de grabacion y de alerta (rule_files).
+#   3. Lista los TARGETS: las 6 plataformas del caso, el balanceador HAProxy,
+#      la instancia EC2 (node_exporter) y el propio stack de monitoreo.
+#
+# Prometheus corre con network_mode: host (ver docker-compose.yml), por eso
+# todos los targets se alcanzan en localhost:<puerto>.
+#
+# Etiquetas que se agregan a cada target (taxonomia de la EP4 + capa tecnica):
+#   capa       aplicacion | borde | infraestructura | monitoreo
+#   entorno    lab        (mismo valor que la etiqueta AWS Entorno)
+#   instancia  andys-motors (nombre de la EC2, legible en los dashboards)
+# Las plataformas ya traen la etiqueta "servicio" (web, stock, agenda, crm,
+# pagos, gateway) desde su propio codigo, por eso NO se repite aqui.
+# =============================================================================
+
+global:
+  # 10 s: la simulacion va acelerada x6 (1 min real = 6 min del incidente).
+  # Con 10 s, rate(...[1m]) usa 6 muestras y cada falla se ve en menos de 1 min.
+  # En produccion (reloj real) 15-30 s seria suficiente y mas barato.
+  scrape_interval: 10s
+  # Tiempo maximo para que un target responda. Debe ser menor que el intervalo.
+  scrape_timeout: 5s
+  # Cada cuanto se evaluan las reglas de grabacion y de alerta.
+  evaluation_interval: 10s
+  # Etiquetas que se agregan a TODAS las series (utiles si algun dia se
+  # federan varios Prometheus o se envian a un almacenamiento remoto).
+  external_labels:
+    empresa: andysmotors
+    entorno: lab
+
+# Reglas precalculadas (SLI de disponibilidad, latencia p95, perdidas en CLP)
+# y reglas de alerta ligadas a los SLO del post-mortem (seccion 2.3).
+rule_files:
+  - /etc/prometheus/reglas/*.yml
+
+scrape_configs:
+  # ---------------------------------------------------------------------------
+  # 1) Las seis plataformas de Andys Motors.
+  #    Cada una expone en /metrics:
+  #      - RED: http_requests_total, http_request_duration_seconds
+  #      - Dependencias: dependencia_request_duration_seconds (web y pagos)
+  #      - Negocio: agendamientos_*, oportunidades_*, pagos_total, etc.
+  #    Un solo job con 6 targets: todas comparten ruta e intervalo, y la
+  #    etiqueta "servicio" que traen las metricas las distingue en PromQL.
+  # ---------------------------------------------------------------------------
+  - job_name: andys-plataformas
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - localhost:8081   # web     - sitio publico (catalogo, contacto, agendar)
+          - localhost:8082   # stock   - inventario de vehiculos
+          - localhost:8083   # agenda  - agendamientos (la falla silenciosa)
+          - localhost:8084   # crm     - clientes y oportunidades
+          - localhost:8085   # pagos   - cobro de reservas
+          - localhost:8086   # gateway - simula al proveedor externo de pagos
+        labels:
+          capa: aplicacion
+          instancia: andys-motors
+
+  # ---------------------------------------------------------------------------
+  # 2) HAProxy: la vista del balanceador (exporter nativo de HAProxy 3.0).
+  #    Sirve para contrastar: en el incidente el balanceador estaba "verde".
+  # ---------------------------------------------------------------------------
+  - job_name: haproxy
+    static_configs:
+      - targets: ["localhost:8404"]
+        labels:
+          capa: borde
+          instancia: andys-motors
+
+  # ---------------------------------------------------------------------------
+  # 3) node_exporter: metricas de la instancia EC2 (AC-1 del post-mortem).
+  #    CPU (node_cpu_seconds_total), memoria (node_memory_*), disco
+  #    (node_filesystem_*) y red (node_network_*).
+  # ---------------------------------------------------------------------------
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["localhost:9100"]
+        labels:
+          capa: infraestructura
+          instancia: andys-motors
+
+  # ---------------------------------------------------------------------------
+  # 4) Monitoreo del monitoreo: si Prometheus o Grafana fallan, nos quedamos
+  #    ciegos de nuevo. Ambos exponen sus propias metricas.
+  # ---------------------------------------------------------------------------
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          capa: monitoreo
+          instancia: andys-motors
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["localhost:3000"]
+        labels:
+          capa: monitoreo
+          instancia: andys-motors

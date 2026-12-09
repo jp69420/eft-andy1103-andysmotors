@@ -1,0 +1,13 @@
+# Fuente de datos de Grafana, creada automaticamente al arrancar (provisioning).
+# uid fijo "prometheus": los dashboards JSON lo referencian por este uid.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy                 # Grafana (servidor) consulta a Prometheus, no el navegador
+    url: http://localhost:9090    # network_mode: host, ver docker-compose.yml
+    isDefault: true
+    editable: false               # la configuracion vive en Git, no en la UI
+    jsonData:
+      timeInterval: 10s           # igual al scrape_interval: $__rate_interval queda correcto

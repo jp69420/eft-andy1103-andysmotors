@@ -1,0 +1,89 @@
+# =============================================================================
+# Stack de monitoreo Open Source de Andys Motors (EFT ADY1103)
+# -----------------------------------------------------------------------------
+# Tres contenedores en la MISMA instancia EC2 (t3.medium) que el entorno del caso:
+#
+#   prometheus     :9090  recolecta y guarda las metricas (pull cada 10 s)
+#   node-exporter  :9100  expone CPU, memoria, disco y red de la instancia EC2
+#   grafana        :3000  dibuja los dashboards Infraestructura, Negocio y Costos
+#
+# Uso:
+#   cp env.ejemplo .env        # y cambiar la clave de Grafana
+#   docker compose up -d
+#
+# DECISION DE RED: network_mode: host
+#   Las seis plataformas publican sus puertos (8081-8086) y HAProxy (8404) en el
+#   host. Si Prometheus corriera en la red bridge por defecto, "localhost" seria
+#   el propio contenedor y no veria nada. Con la red del host, Prometheus llega a
+#   localhost:8081..8086 tal como lo haria un agente instalado en la maquina, sin
+#   depender de los nombres internos de la red "andys" del caso. Es la opcion mas
+#   simple y la que mas se parece a un despliegue con varios servidores (donde
+#   se usarian IP privadas en lugar de localhost).
+# =============================================================================
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1          # version fija: el resultado es reproducible
+    container_name: andys-prometheus
+    restart: unless-stopped                 # vuelve solo al encender la instancia
+    network_mode: host                      # ver "DECISION DE RED" arriba
+    user: "65534:65534"                     # usuario nobody: no corre como root
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # ROTACION DE DATOS (IL 2.1): se borra lo que sea mas antiguo que 7 dias
+      # o lo que supere 2 GB, lo que ocurra primero. Evita llenar el disco de 20 GB.
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=2GB
+      # Permite recargar la configuracion sin reiniciar:
+      #   curl -X POST http://localhost:9090/-/reload
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus:/etc/prometheus:ro     # prometheus.yml y reglas, solo lectura
+      - datos_prometheus:/prometheus        # series de tiempo (persisten al reiniciar)
+    labels:
+      # Etiquetas de la taxonomia FinOps de la EP4, tambien a nivel de contenedor
+      Proyecto: observabilidad
+      Plataforma: transversal
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: andys-node-exporter
+    restart: unless-stopped
+    network_mode: host                      # ve las interfaces de red reales de la EC2
+    pid: host                               # ve los procesos reales de la EC2
+    command:
+      - --path.rootfs=/host                 # lee /proc, /sys y discos del host, no del contenedor
+      # Ignora los sistemas de archivos de Docker para no duplicar el disco
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|run/docker/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave                   # raiz del host en solo lectura
+    labels:
+      Proyecto: observabilidad
+      Plataforma: transversal
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: andys-grafana
+    restart: unless-stopped
+    network_mode: host                      # escucha en :3000 y llega a Prometheus en localhost:9090
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?define GRAFANA_ADMIN_PASSWORD en .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"       # nadie puede crearse una cuenta
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: America/Santiago   # horas de Chile, igual que la bitacora
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/01-infraestructura.json
+    volumes:
+      # Provisioning: la fuente de datos y los 3 dashboards se cargan solos al
+      # arrancar, desde archivos versionados en Git (dashboards como codigo).
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - datos_grafana:/var/lib/grafana
+    depends_on: [prometheus]
+    labels:
+      Proyecto: observabilidad
+      Plataforma: transversal
+
+volumes:
+  datos_prometheus:
+  datos_grafana:

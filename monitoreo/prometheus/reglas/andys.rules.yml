@@ -1,0 +1,180 @@
+# =============================================================================
+# Reglas de Prometheus - Andys Motors (EFT ADY1103)
+# -----------------------------------------------------------------------------
+# 1) RECORDING RULES (grupo andys-sli): precalculan cada 10 s los SLI y las
+#    perdidas en CLP. Los dashboards consultan estas series ya listas, en vez
+#    de recalcular la misma expresion en cada panel y en cada refresco.
+#    Convencion de nombres de Prometheus:  nivel:metrica:operacion
+#
+# 2) ALERTING RULES (grupo andys-alertas): umbrales ligados a los niveles de
+#    servicio del post-mortem (seccion 2.3):
+#       Disponibilidad tecnica   SLO >= 99,5%   SLA >= 99,0%
+#       Latencia p95             SLO <= 2 s     SLA <= 3 s
+#       Exito de negocio agenda  SLO >= 99%     SLA >= 98%
+#    La pagina Alerts de Prometheus muestra desde cuando esta activa cada
+#    alerta: con la bitacora del simulador se mide el tiempo de deteccion.
+#
+# Se excluyen las rutas /metrics y /health: son trafico de monitoreo, no de
+# clientes, y "inflarian" la disponibilidad con respuestas que siempre son 200.
+# =============================================================================
+
+groups:
+  # ---------------------------------------------------------------------------
+  - name: andys-sli
+    interval: 10s
+    rules:
+      # --- SLI de disponibilidad: respuestas no-5xx / respuestas totales -----
+      - record: servicio:disponibilidad:ratio_rate1m
+        expr: |
+          sum by (servicio) (rate(http_requests_total{route!~"/metrics|/health", status_code!~"5.."}[1m]))
+          /
+          sum by (servicio) (rate(http_requests_total{route!~"/metrics|/health"}[1m]))
+
+      # --- SLI de latencia: percentil 95 por plataforma, en segundos ----------
+      # histogram_quantile necesita sumar los buckets por "le" ANTES de calcular.
+      - record: servicio:latencia_p95:seconds_rate1m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (servicio, le) (rate(http_request_duration_seconds_bucket{route!~"/metrics|/health"}[1m])))
+
+      # --- Latencia p95 de lo que el PROVEEDOR EXTERNO tarda en responder -----
+      # Es la medicion propia del proveedor que el post-mortem echo de menos.
+      - record: destino:dependencia_latencia_p95:seconds_rate1m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (destino, le) (rate(dependencia_request_duration_seconds_bucket[1m])))
+
+      # --- SLI de negocio: agendamientos confirmados / solicitados ------------
+      # Ventana de 2 m porque el volumen de agendamientos es bajo (pocas por
+      # minuto); con 1 m el indicador "saltaria" demasiado.
+      - record: negocio:agenda_exito:ratio_rate2m
+        expr: |
+          sum(rate(agendamientos_confirmados_total[2m]))
+          /
+          sum(rate(agendamientos_solicitados_total[2m]))
+
+      # --- Oportunidades vinculadas a un cliente / oportunidades creadas ------
+      - record: negocio:crm_vinculacion:ratio_rate2m
+        expr: |
+          sum(rate(oportunidades_vinculadas_total[2m]))
+          /
+          sum(rate(oportunidades_creadas_total[2m]))
+
+      # --- Tasa de pagos NO aprobados (rechazados + error) ---------------------
+      - record: negocio:pagos_fallidos:ratio_rate2m
+        expr: |
+          sum(rate(pagos_total{resultado!="aprobado"}[2m]))
+          /
+          sum(rate(pagos_total[2m]))
+
+      # --- Perdida estimada en CLP por minuto (parametros post-mortem 4.2) ----
+      # Valor esperado de un evento perdido = margen (CLP 1.332.000) x conversion.
+      # rate() entrega eventos por segundo: x 60 = eventos por minuto.
+      - record: negocio:perdida_clp:por_minuto
+        labels: {causa: agenda}
+        # Agendamientos no guardados x CLP 279.720 (21% de conversion)
+        expr: |
+          clamp_min(
+            sum(rate(agendamientos_solicitados_total[2m])) - sum(rate(agendamientos_confirmados_total[2m])),
+          0) * 60 * 279720
+
+      - record: negocio:perdida_clp:por_minuto
+        labels: {causa: crm}
+        # Oportunidades sin cliente x CLP 186.480 (14% de conversion)
+        expr: |
+          clamp_min(
+            sum(rate(oportunidades_creadas_total[2m])) - sum(rate(oportunidades_vinculadas_total[2m])),
+          0) * 60 * 186480
+
+      - record: negocio:perdida_clp:por_minuto
+        labels: {causa: pagos}
+        # Solo los pagos fallidos POR SOBRE la tasa normal de 4%, por la
+        # probabilidad de abandono observada (22%), x CLP 1.132.200 (85%).
+        expr: |
+          clamp_min(
+            sum(rate(pagos_total{resultado!="aprobado"}[2m])) - 0.04 * sum(rate(pagos_total[2m])),
+          0) * 60 * 0.22 * 1132200
+
+  # ---------------------------------------------------------------------------
+  - name: andys-alertas
+    rules:
+      # ===== Negocio (lo que el post-mortem no vio) ===========================
+      - alert: AgendamientosNoSeGuardan
+        # agenda_silenciosa: 201 rapido y sin errores, pero nada se persiste.
+        expr: negocio:agenda_exito:ratio_rate2m < 0.98
+        for: 1m
+        labels: {severidad: critica, plataforma: agenda, slo: exito_negocio}
+        annotations:
+          summary: "Agenda confirma al cliente pero no guarda (exito {{ $value | humanizePercentage }})"
+          description: "Exito de agendamientos bajo el SLA de 98%. Revisar el ultimo despliegue de Agenda."
+
+      - alert: OportunidadesSinCliente
+        # crm_huerfano: oportunidades que el vendedor no puede ver.
+        expr: negocio:crm_vinculacion:ratio_rate2m < 0.95
+        for: 1m
+        labels: {severidad: critica, plataforma: crm, slo: exito_negocio}
+        annotations:
+          summary: "CRM crea oportunidades sin cliente (vinculadas {{ $value | humanizePercentage }})"
+
+      - alert: RechazoDePagosAnormal
+        # gateway_rechazos: lo normal es 4%; sobre 10% ya no es ruido.
+        expr: negocio:pagos_fallidos:ratio_rate2m > 0.10
+        for: 1m
+        labels: {severidad: critica, plataforma: pagos, slo: exito_negocio}
+        annotations:
+          summary: "Pagos fallidos en {{ $value | humanizePercentage }} (normal 4%)"
+
+      # ===== Latencia ===========================================================
+      - alert: ProveedorDePagosLento
+        # gateway_lento: el proveedor pasa de ~250 ms a 3-8 s.
+        expr: destino:dependencia_latencia_p95:seconds_rate1m{destino="gateway-externo"} > 2
+        for: 1m
+        labels: {severidad: alta, plataforma: pagos, slo: latencia}
+        annotations:
+          summary: "Proveedor externo de pagos con p95 de {{ $value | humanizeDuration }}"
+
+      - alert: LatenciaSobreSLO
+        expr: servicio:latencia_p95:seconds_rate1m > 2
+        for: 1m
+        labels: {severidad: alta, slo: latencia}
+        annotations:
+          summary: "{{ $labels.servicio }} con p95 de {{ $value | humanizeDuration }} (SLO 2 s)"
+
+      - alert: LatenciaDegradada
+        # Aviso temprano al 50% del SLO: db_lenta suma 300-900 ms por consulta
+        # y no siempre alcanza los 2 s, pero si se nota contra el normal (<100 ms).
+        expr: servicio:latencia_p95:seconds_rate1m{servicio=~"stock|agenda|crm|pagos"} > 1
+        for: 1m
+        labels: {severidad: aviso, slo: latencia}
+        annotations:
+          summary: "{{ $labels.servicio }} degradado: p95 de {{ $value | humanizeDuration }}"
+
+      # ===== Disponibilidad ====================================================
+      - alert: DisponibilidadBajoSLO
+        expr: servicio:disponibilidad:ratio_rate1m < 0.995
+        for: 2m
+        labels: {severidad: alta, slo: disponibilidad}
+        annotations:
+          summary: "{{ $labels.servicio }} con disponibilidad {{ $value | humanizePercentage }} (SLO 99,5%)"
+
+      - alert: TargetCaido
+        expr: up == 0
+        for: 30s
+        labels: {severidad: critica}
+        annotations:
+          summary: "{{ $labels.job }} en {{ $labels.instance }} no responde a Prometheus"
+
+      # ===== Infraestructura EC2 ==============================================
+      - alert: CPUAlta
+        expr: 100 * (1 - avg by (instancia) (rate(node_cpu_seconds_total{mode="idle"}[2m]))) > 80
+        for: 2m
+        labels: {severidad: alta}
+        annotations:
+          summary: "CPU de la EC2 en {{ $value | humanize }}%"
+
+      - alert: MemoriaAlta
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 85
+        for: 2m
+        labels: {severidad: alta}
+        annotations:
+          summary: "Memoria de la EC2 en {{ $value | humanize }}%"

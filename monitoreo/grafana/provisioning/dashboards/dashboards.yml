@@ -1,0 +1,10 @@
+# Carga los dashboards JSON de /var/lib/grafana/dashboards al arrancar Grafana.
+apiVersion: 1
+providers:
+  - name: andysmotors
+    folder: Andys Motors - EFT
+    type: file
+    allowUiUpdates: true          # se pueden ajustar en la UI (y exportar de vuelta a Git)
+    updateIntervalSeconds: 30     # relee los archivos cada 30 s
+    options:
+      path: /var/lib/grafana/dashboards
