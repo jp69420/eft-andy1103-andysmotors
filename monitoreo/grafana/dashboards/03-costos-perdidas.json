@@ -32,7 +32,7 @@
     },
     {
       "type": "stat",
-      "title": "Perdida estimada en el periodo (CLP)",
+      "title": "Perdida estimada de la simulacion en el periodo (CLP)",
       "description": "Agendas no guardadas x 279.720 + oportunidades sin cliente x 186.480 + pagos fallidos sobre el 4% x 22% abandono x 1.132.200.",
       "targets": [
         {
@@ -49,7 +49,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: CLP",
+          "unit": "locale",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -106,7 +106,7 @@
     },
     {
       "type": "stat",
-      "title": "Perdida estimada en el periodo (USD)",
+      "title": "Perdida estimada de la simulacion (USD)",
       "description": "Mismo valor a 1 USD = CLP 950.",
       "targets": [
         {
@@ -196,7 +196,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: CLP/min",
+          "unit": "locale",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -269,7 +269,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: CLP/min",
+          "unit": "locale",
           "custom": {
             "axisLabel": "CLP por minuto",
             "drawStyle": "line",
@@ -384,7 +384,7 @@
     },
     {
       "type": "bargauge",
-      "title": "Perdida acumulada por causa en el periodo (CLP)",
+      "title": "Perdida acumulada por causa en el periodo (CLP, simulacion)",
       "description": "Mismas formulas del panel principal, separadas.",
       "targets": [
         {
@@ -393,7 +393,7 @@
             "uid": "prometheus"
           },
           "expr": "clamp_min(sum(increase(agendamientos_solicitados_total[$__range])) - sum(increase(agendamientos_confirmados_total[$__range])), 0) * 279720",
-          "legendFormat": "Agenda: visitas no registradas",
+          "legendFormat": "Agenda",
           "refId": "A",
           "instant": true,
           "range": false
@@ -404,7 +404,7 @@
             "uid": "prometheus"
           },
           "expr": "clamp_min(sum(increase(oportunidades_creadas_total[$__range])) - sum(increase(oportunidades_vinculadas_total[$__range])), 0) * 186480",
-          "legendFormat": "CRM: oportunidades sin cliente",
+          "legendFormat": "CRM",
           "refId": "B",
           "instant": true,
           "range": false
@@ -415,7 +415,7 @@
             "uid": "prometheus"
           },
           "expr": "clamp_min(sum(increase(pagos_total{resultado!=\"aprobado\"}[$__range])) - 0.04 * sum(increase(pagos_total[$__range])), 0) * 0.22 * 1132200",
-          "legendFormat": "Pagos: reservas no cobradas",
+          "legendFormat": "Pagos",
           "refId": "C",
           "instant": true,
           "range": false
@@ -423,7 +423,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: CLP",
+          "unit": "locale",
           "min": 0,
           "thresholds": {
             "mode": "absolute",
@@ -507,7 +507,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: CLP",
+          "unit": "locale",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -570,7 +570,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: CLP/min",
+          "unit": "locale",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -679,16 +679,16 @@
     },
     {
       "type": "stat",
-      "title": "Esta perdida equivale a ... meses de observabilidad",
-      "description": "Perdida estimada del periodo / costo mensual de la observabilidad.",
+      "title": "Perdida evitable por incidente con deteccion temprana (CLP)",
+      "description": "Post-mortem: CLP 556.991 por minuto de impacto. Detectar en ~3 min (medido en la simulacion) en vez de 188 min evita ~185 min de perdida.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(((clamp_min(sum(increase(agendamientos_solicitados_total[$__range])) - sum(increase(agendamientos_confirmados_total[$__range])), 0) * 279720) or vector(0)) + ((clamp_min(sum(increase(oportunidades_creadas_total[$__range])) - sum(increase(oportunidades_vinculadas_total[$__range])), 0) * 186480) or vector(0)) + ((clamp_min(sum(increase(pagos_total{resultado!=\"aprobado\"}[$__range])) - 0.04 * sum(increase(pagos_total[$__range])), 0) * 0.22 * 1132200) or vector(0))) / 270056",
-          "legendFormat": "Meses",
+          "expr": "vector(103043296)",
+          "legendFormat": "Perdida evitable",
           "refId": "A",
           "instant": true,
           "range": false
@@ -696,21 +696,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "locale",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 1
-              },
-              {
-                "color": "red",
-                "value": 3
               }
             ]
           },
@@ -718,7 +710,7 @@
             "mode": "thresholds"
           },
           "mappings": [],
-          "decimals": 1
+          "decimals": 0
         },
         "overrides": []
       },
@@ -753,12 +745,12 @@
       "title": "Como se calcula (parametros del post-mortem, seccion 4.2)",
       "options": {
         "mode": "markdown",
-        "content": "\n| Evento perdido | Formula | Valor esperado |\n|---|---|---|\n| Visita agendada no registrada | margen CLP 1.332.000 x conversion 21% | **CLP 279.720** |\n| Oportunidad sin cliente | margen x conversion 14% | **CLP 186.480** |\n| Reserva no cobrada (sobre el 4% normal) | margen x 85% x abandono 22% | **CLP 249.084** |\n\n**Referencia del incidente real:** CLP 154.843.440 en 278 minutos = **CLP 556.991 por minuto**.\n**Observabilidad propuesta:** CLP 270.056 al mes (USD 284.27). Se paga sola con 5.8 minutos de incidente evitados **al ano**.\n"
+        "content": "\n| Evento perdido | Formula | Valor esperado |\n|---|---|---|\n| Visita agendada no registrada | margen CLP 1.332.000 x conversion 21% | **CLP 279.720** |\n| Oportunidad sin cliente | margen x conversion 14% | **CLP 186.480** |\n| Reserva no cobrada (sobre el 4% normal) | margen x 85% x abandono 22% | **CLP 249.084** |\n\n**Referencia del incidente real:** CLP 154.843.440 en 278 minutos = **CLP 556.991 por minuto**.\n**Nota:** el simulador comprime la jornada (x6) y genera ~7 veces mas agendamientos por minuto que el caso real; los montos de la simulacion demuestran el **metodo y la deteccion** y la comparacion de costo-beneficio usa las cifras del post-mortem.\n\n**Observabilidad propuesta:** CLP 270.056 al mes (USD 284.27). Se paga sola con 5.8 minutos de incidente evitados **al ano**.\n"
       },
       "datasource": null,
       "id": 12,
       "gridPos": {
-        "h": 7,
+        "h": 9,
         "w": 24,
         "x": 0,
         "y": 23
